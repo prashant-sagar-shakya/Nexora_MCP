@@ -71,7 +71,6 @@
       <div class="topbar-actions">
         <button id="btn-new-task" class="btn btn-primary" type="button">+ New Task</button>
         <button id="btn-tools" class="btn btn-ghost" type="button">MCP Tools</button>
-        <button id="btn-toggle-chat" class="btn btn-ghost active" type="button" title="Show or hide Nexora AI chat panel">AI Chat</button>
         <button id="btn-auto-orbit" class="btn btn-ghost active" type="button" title="Toggle 3D Auto-Orbit">Auto-Orbit</button>
         <button id="btn-reset-cam" class="btn btn-ghost" type="button" title="Reset 3D Camera">Reset 3D</button>
       </div>
@@ -140,6 +139,9 @@
         <button id="chat-send-btn" class="btn btn-primary" type="submit">Send</button>
       </form>
     </aside>
+
+    <!-- Floating Re-open Button when Right Chat Panel is Hidden -->
+    <button id="floating-show-chat-btn" class="floating-show-chat btn btn-primary hidden" type="button" title="Show Nexora AI Chat panel">&#x1F4AC; Show AI Chat</button>
 
     <!-- Selected 3D Node Floating Card -->
     <section id="selected-card" class="selected-card glass-panel hidden" aria-live="polite">

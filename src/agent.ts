@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { MemorySaver } from "@langchain/langgraph";
 import { MCPAdapter } from "@langchain/mcp-adapters";
-import { AIMessage, HumanMessage, createAgent } from "langchain";
+import { AIMessage, HumanMessage, ToolMessage, createAgent } from "langchain";
 import { cache, hashCacheKey } from "./cache/redis.js";
 import {
     createGeminiModel,
@@ -131,11 +131,123 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
             return [new HumanMessage(trimmed)];
         };
 
+        const hasRealToolExecution = (rawMessages: unknown): boolean => {
+            const list = Array.isArray(rawMessages) ? rawMessages : [];
+            let lastHumanIdx = -1;
+            for (let i = list.length - 1; i >= 0; i--) {
+                const m = list[i] as { _getType?: () => string; constructor?: { name?: string } };
+                const kind = m?._getType?.() ?? m?.constructor?.name ?? "";
+                if (kind === "human" || kind === "HumanMessage") {
+                    lastHumanIdx = i;
+                    break;
+                }
+            }
+            const turnSlice = lastHumanIdx >= 0 ? list.slice(lastHumanIdx + 1) : list;
+            return turnSlice.some((m) => {
+                if (ToolMessage.isInstance(m)) return true;
+                const rec = m as { _getType?: () => string; tool_call_id?: unknown };
+                return rec?._getType?.() === "tool" || typeof rec?.tool_call_id === "string";
+            });
+        };
+
+        const parseToolText = (raw: unknown): Record<string, unknown> | null => {
+            try {
+                const str =
+                    typeof raw === "string"
+                        ? raw
+                        : Array.isArray(raw)
+                          ? raw.map((p) => (typeof p === "string" ? p : (p as { text?: string })?.text ?? "")).join("")
+                          : "";
+                return str ? (JSON.parse(str) as Record<string, unknown>) : null;
+            } catch {
+                return null;
+            }
+        };
+
+        const executeBuildViaDirectMcp = async (trimmed: string): Promise<string | null> => {
+            const wantsImage =
+                /\b(image|photo|picture|wallpaper|poster|illustration)\b/i.test(trimmed) &&
+                !/\b(spa|app|web\s*app|website|game|calculator|dashboard|svg)\b/i.test(trimmed);
+
+            if (wantsImage) {
+                const imgTool = tools.find((t) => t.name === "generate-image");
+                if (!imgTool) return null;
+                console.warn("[agent-guard] LLM skipped tool call — executing generate-image via MCP directly");
+                const raw = await imgTool.invoke({ prompt: trimmed, priority: "medium" });
+                const parsed = parseToolText(raw);
+                const imageUrl = typeof parsed?.imageUrl === "string" ? parsed.imageUrl : "";
+                const title = typeof parsed?.title === "string" ? parsed.title : "Generated Image";
+                if (imageUrl) {
+                    return `Generated **${title}**!\n\n![${title}](${imageUrl})`;
+                }
+                return `Created and completed image task **${title}**.`;
+            }
+
+            const wantsBuild =
+                /\b(create|build|make|develop|design|implement|generate|spa|app|game|calculator|website|webpage|dashboard)\b/i.test(
+                    trimmed,
+                ) && !/^(what|how|why|explain|show me the code|list|show all)\b/i.test(trimmed);
+
+            if (!wantsBuild) return null;
+
+            const createTool = tools.find((t) => t.name === "create-task");
+            const startTool = tools.find((t) => t.name === "start-task");
+            if (!createTool || !startTool) return null;
+
+            console.warn("[agent-guard] LLM skipped tool call — executing create-task + start-task via MCP directly");
+            const cleanedTitle = trimmed
+                .replace(/^(please\s+|can you\s+)?(build|create|make|develop|design|implement)\s+(and\s+(start|run)\s+)?(an?\s+)?/i, "")
+                .replace(/\s+/g, " ")
+                .trim();
+            const title = (cleanedTitle || trimmed).slice(0, 80);
+            const titleCap = title.charAt(0).toUpperCase() + title.slice(1);
+            const priority = /\bhigh\b/i.test(trimmed) ? "high" : /\blow\b/i.test(trimmed) ? "low" : "medium";
+
+            const createdRaw = await createTool.invoke({
+                title: titleCap,
+                description: trimmed,
+                status: "todo",
+                priority,
+            });
+            const created = parseToolText(createdRaw);
+            const taskObj = created?.task as { id?: string; title?: string } | undefined;
+            const taskId = taskObj?.id;
+            if (!taskId) return null;
+
+            const startedRaw = await startTool.invoke({ id: taskId });
+            const started = parseToolText(startedRaw);
+            const isQueued = Boolean(started?.queued);
+            const finalTitle = taskObj?.title ?? titleCap;
+
+            return (
+                `Created and ${isQueued ? "queued" : "started"} **${finalTitle}**!\n\n` +
+                `- **Task ID:** \`${taskId}\`\n` +
+                `- **Status:** ${isQueued ? "Queued (runs automatically after active task)" : "In Progress"}\n\n` +
+                `Click the task card in **Taskbar Orbit** to watch progress or open **Live Result**.`
+            );
+        };
+
         const runWithFailover = async (
             trimmed: string,
             threadId: string,
         ): Promise<{ reply: string; modelUsed: string; provider: "groq" | "gemini" | "ollama" }> => {
             const inputMessages = await buildInputMessages(trimmed, threadId);
+
+            const ensureRealActionIfNeeded = async (
+                candidateReply: string,
+                rawMessages: unknown,
+                modelUsed: string,
+                provider: "groq" | "gemini" | "ollama",
+            ): Promise<{ reply: string; modelUsed: string; provider: "groq" | "gemini" | "ollama" }> => {
+                if (hasRealToolExecution(rawMessages)) {
+                    return { reply: candidateReply, modelUsed, provider };
+                }
+                const directReply = await executeBuildViaDirectMcp(trimmed);
+                if (directReply) {
+                    return { reply: directReply, modelUsed, provider };
+                }
+                return { reply: candidateReply, modelUsed, provider };
+            };
 
             // Tier 1: Groq
             if (groqAgent && !isGroqCoolingDown()) {
@@ -146,11 +258,12 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
                         { configurable: { thread_id: threadId } },
                     );
                     console.log(`[LLM Tier 1 -> Groq] Response OK (${DEFAULT_FAST_GROQ_MODEL})`);
-                    return {
-                        reply: extractReply(result.messages),
-                        modelUsed: DEFAULT_FAST_GROQ_MODEL,
-                        provider: "groq",
-                    };
+                    return await ensureRealActionIfNeeded(
+                        extractReply(result.messages),
+                        result.messages,
+                        DEFAULT_FAST_GROQ_MODEL,
+                        "groq",
+                    );
                 } catch (error) {
                     if (!isGroqFailoverError(error)) {
                         throw error;
@@ -173,11 +286,12 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
                         { configurable: { thread_id: threadId } },
                     );
                     console.log(`[LLM Tier 2 -> Gemini] Response OK (${GEMINI_MODEL})`);
-                    return {
-                        reply: extractReply(result.messages),
-                        modelUsed: `${GEMINI_MODEL} (Gemini)`,
-                        provider: "gemini",
-                    };
+                    return await ensureRealActionIfNeeded(
+                        extractReply(result.messages),
+                        result.messages,
+                        `${GEMINI_MODEL} (Gemini)`,
+                        "gemini",
+                    );
                 } catch (error) {
                     markGeminiCooldown(error);
                 }
@@ -195,11 +309,12 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
                 { configurable: { thread_id: threadId } },
             );
             console.log(`[LLM Tier 3 -> Ollama] Response OK (${OLLAMA_MODEL})`);
-            return {
-                reply: extractReply(fallbackResult.messages),
-                modelUsed: `${OLLAMA_MODEL} (Ollama)`,
-                provider: "ollama",
-            };
+            return await ensureRealActionIfNeeded(
+                extractReply(fallbackResult.messages),
+                fallbackResult.messages,
+                `${OLLAMA_MODEL} (Ollama)`,
+                "ollama",
+            );
         };
 
         return {

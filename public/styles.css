@@ -1780,10 +1780,20 @@ select:focus {
 
 @media (max-width: 960px) {
   .chat-resize-handle,
-  #btn-toggle-chat,
-  #btn-hide-chat {
-    display: none;
+  #btn-hide-chat,
+  .floating-show-chat {
+    display: none !important;
   }
+}
+
+.floating-show-chat {
+  position: fixed;
+  top: 62px;
+  right: 12px;
+  z-index: 22;
+  padding: 7px 14px;
+  border-radius: 999px;
+  box-shadow: 0 10px 28px rgba(14, 165, 233, 0.38);
 }
 
 @media (max-width: 720px) {

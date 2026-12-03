@@ -112,8 +112,8 @@ const el = {
   resultImage: document.getElementById("result-image"),
   resultSvgWrap: document.getElementById("result-svg-wrap"),
   resultMarkdown: document.getElementById("result-markdown"),
-  btnToggleChat: document.getElementById("btn-toggle-chat"),
   btnHideChat: document.getElementById("btn-hide-chat"),
+  floatingShowChatBtn: document.getElementById("floating-show-chat-btn"),
   chatResizeHandle: document.getElementById("chat-resize-handle"),
   tabFilesBtn: document.getElementById("tab-files-btn"),
   fileCountLabel: document.getElementById("file-count-label"),
@@ -171,11 +171,14 @@ const rimLight = new THREE.DirectionalLight(0x818cf8, 1.8);
 rimLight.position.set(12, 18, 10);
 scene.add(rimLight);
 
+const orbitUniverse = new THREE.Group();
+scene.add(orbitUniverse);
+
 const grid = new THREE.GridHelper(46, 36, 0x1e3a8a, 0x0f172a);
 grid.position.y = -4.2;
 grid.material.opacity = 0.35;
 grid.material.transparent = true;
-scene.add(grid);
+orbitUniverse.add(grid);
 
 const starCount = 1200;
 const starPositions = new Float32Array(starCount * 3);
@@ -226,7 +229,7 @@ const gyro2 = new THREE.Mesh(
 );
 gyro2.rotation.y = Math.PI * 0.4;
 coreGroup.add(innerCore, outerWire, gyro1, gyro2);
-scene.add(coreGroup);
+orbitUniverse.add(coreGroup);
 
 Object.values(STATUS_STYLE).forEach((cfg) => {
   const ring = new THREE.Mesh(
@@ -240,12 +243,31 @@ Object.values(STATUS_STYLE).forEach((cfg) => {
   );
   ring.rotation.x = Math.PI / 2;
   ring.position.y = cfg.yOffset;
-  scene.add(ring);
+  orbitUniverse.add(ring);
 });
 
 const taskNodesGroup = new THREE.Group();
-scene.add(taskNodesGroup);
+orbitUniverse.add(taskNodesGroup);
 let nodeEntries = [];
+
+let targetOrbitScale = 1;
+let currentOrbitScale = 1;
+let targetViewOffsetX = 0;
+let currentViewOffsetX = 0;
+
+function updateOrbitFraming() {
+  if (window.innerWidth <= 960) {
+    targetOrbitScale = 0.86;
+    targetViewOffsetX = 0;
+    return;
+  }
+  const leftRect = el.panelTasks?.getBoundingClientRect();
+  const leftW = (leftRect?.width || 340) + 12;
+  const rightW = state.chatHidden ? 0 : (state.chatWidth || 360) + 12;
+  const availW = Math.max(300, window.innerWidth - leftW - rightW);
+  targetOrbitScale = Math.max(0.56, Math.min(1.28, availW / 740));
+  targetViewOffsetX = -(leftW - rightW) / 2;
+}
 
 function clearTaskNodes() {
   nodeEntries.forEach((entry) => {
@@ -408,6 +430,23 @@ function animate() {
     posAttr.needsUpdate = true;
   });
 
+  // Smoothly resize & re-center orbit universe when chat panel hides/shows/stretches
+  currentOrbitScale += (targetOrbitScale - currentOrbitScale) * 0.12;
+  currentViewOffsetX += (targetViewOffsetX - currentViewOffsetX) * 0.12;
+  orbitUniverse.scale.setScalar(currentOrbitScale);
+  if (Math.abs(currentViewOffsetX) > 0.5 || Math.abs(targetViewOffsetX) > 0.5) {
+    camera.setViewOffset(
+      window.innerWidth,
+      window.innerHeight,
+      currentViewOffsetX,
+      0,
+      window.innerWidth,
+      window.innerHeight,
+    );
+  } else {
+    camera.clearViewOffset();
+  }
+
   controls.update();
   renderer.render(scene, camera);
 }
@@ -418,6 +457,7 @@ window.addEventListener("resize", () => {
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  updateOrbitFraming();
 });
 
 // ---------------- Helpers & Formatting ----------------
@@ -1625,15 +1665,15 @@ el.resultImage.addEventListener("error", () => hidePreviewLoader());
 function applyChatPanelLayout() {
   if (!el.panelChat) return;
   el.panelChat.classList.toggle("chat-hidden", state.chatHidden);
-  if (el.btnToggleChat) {
-    el.btnToggleChat.classList.toggle("active", !state.chatHidden);
-    el.btnToggleChat.textContent = state.chatHidden ? "Show AI Chat" : "AI Chat";
+  if (el.floatingShowChatBtn) {
+    el.floatingShowChatBtn.classList.toggle("hidden", !state.chatHidden);
   }
   if (window.innerWidth > 960 && !state.chatHidden) {
     el.panelChat.style.width = `${state.chatWidth}px`;
   } else if (window.innerWidth <= 960) {
     el.panelChat.style.width = "";
   }
+  updateOrbitFraming();
 }
 
 try {
@@ -1657,8 +1697,8 @@ function toggleChatPanel(forceShow) {
   applyChatPanelLayout();
 }
 
-el.btnToggleChat?.addEventListener("click", () => toggleChatPanel());
 el.btnHideChat?.addEventListener("click", () => toggleChatPanel(false));
+el.floatingShowChatBtn?.addEventListener("click", () => toggleChatPanel(true));
 
 if (el.chatResizeHandle) {
   el.chatResizeHandle.addEventListener("pointerdown", (startEvt) => {
@@ -1675,6 +1715,7 @@ if (el.chatResizeHandle) {
       const nextWidth = Math.round(Math.max(280, Math.min(maxAllowed, startW + delta)));
       state.chatWidth = nextWidth;
       el.panelChat.style.width = `${nextWidth}px`;
+      updateOrbitFraming();
     };
 
     const onUp = () => {

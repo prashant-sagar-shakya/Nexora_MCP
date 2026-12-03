@@ -1,21 +1,54 @@
+
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17
     container_name: mcp-postgres
     restart: unless-stopped
-    ports:
-      - "5434:5432"
     environment:
       POSTGRES_USER: mcp
       POSTGRES_PASSWORD: mcp
       POSTGRES_DB: mcp
+    ports:
+      - "5434:5432"
     volumes:
-      - mcp_pg_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mcp -d mcp"]
-      interval: 2s
+      interval: 10s
       timeout: 5s
-      retries: 20
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: mcp-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mcp-server:
+    build: .
+    container_name: mcp-server
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgresql://mcp:mcp@postgres:5432/mcp
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
 volumes:
-  mcp_pg_data:
+  postgres_data:
+  redis_data:

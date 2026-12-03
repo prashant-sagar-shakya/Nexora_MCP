@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <title>Nexora — 3D Autonomous AI Workspace</title>
+  <link rel="stylesheet" href="/vendor/hljs-dark.css" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <!-- Full-bleed interactive Three.js 3D canvas -->
+    <div id="canvas-wrap" aria-label="Interactive 3D Task Universe">
+      <canvas id="scene-canvas"></canvas>
+      <div id="hover-tooltip" class="tooltip hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Top Glass HUD Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/logo.png" alt="Nexora logo" class="brand-logo" />
+        <div>
+          <h1>Nexora <span class="badge-3d">3D</span></h1>
+          <p class="subtitle">Autonomous MCP &bull; PostgreSQL &bull; Multi-Model AI</p>
+        </div>
+      </div>
+
+      <div class="status-cluster">
+        <span id="mcp-pill" class="pill pill-warn">
+          <span class="dot"></span>
+          <span id="mcp-pill-text">Checking MCP...</span>
+        </span>
+        <span id="groq-pill" class="pill pill-muted">
+          <span class="dot"></span>
+          <span id="groq-pill-text">Nexora AI</span>
+        </span>
+        <button id="cache-pill" class="pill pill-muted pill-btn" type="button" title="View Redis Cache &amp; Cost Savings">
+          <span class="dot"></span>
+          <span id="cache-pill-text">Cache: ...</span>
+        </button>
+      </div>
+
+      <div class="stats-cluster" aria-label="Task counts">
+        <div class="stat-chip">
+          <span class="stat-label">Total</span>
+          <strong id="count-total">0</strong>
+        </div>
+        <div class="stat-chip stat-todo">
+          <span class="stat-label">Todo</span>
+          <strong id="count-todo">0</strong>
+        </div>
+        <div class="stat-chip stat-progress">
+          <span class="stat-label">Running</span>
+          <strong id="count-progress">0</strong>
+        </div>
+        <div class="stat-chip stat-done">
+          <span class="stat-label">Done</span>
+          <strong id="count-done">0</strong>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-new-task" class="btn btn-primary" type="button">+ New Task</button>
+        <button id="btn-tools" class="btn btn-ghost" type="button">MCP Tools</button>
+        <button id="btn-toggle-chat" class="btn btn-ghost active" type="button" title="Show or hide Nexora AI chat panel">AI Chat</button>
+        <button id="btn-auto-orbit" class="btn btn-ghost active" type="button" title="Toggle 3D Auto-Orbit">Auto-Orbit</button>
+        <button id="btn-reset-cam" class="btn btn-ghost" type="button" title="Reset 3D Camera">Reset 3D</button>
+      </div>
+    </header>
+
+    <!-- Left Floating Panel: Taskbar -->
+    <aside id="panel-tasks" class="side-panel side-panel-left glass-panel" data-panel="tasks">
+      <div class="panel-header">
+        <div>
+          <h2>Taskbar Orbit</h2>
+          <p class="panel-sub">Start todo tasks or click completed tasks to view result</p>
+        </div>
+        <button id="btn-refresh" class="icon-btn" type="button" title="Refresh tasks">&#x21bb;</button>
+      </div>
+
+      <div class="filter-bar">
+        <input id="search-input" type="search" placeholder="Search tasks..." autocomplete="off" />
+        <div class="filter-pills" role="group" aria-label="Filter by status">
+          <button class="filter-pill active" data-filter="all" type="button">All</button>
+          <button class="filter-pill" data-filter="todo" type="button">Todo</button>
+          <button class="filter-pill" data-filter="in_progress" type="button">Running</button>
+          <button class="filter-pill" data-filter="completed" type="button">Done</button>
+        </div>
+      </div>
+
+      <div id="task-list" class="task-list">
+        <div class="empty-state">Loading tasks from MCP server...</div>
+      </div>
+    </aside>
+
+    <!-- Right Floating Panel: Nexora AI -->
+    <aside id="panel-chat" class="side-panel side-panel-right glass-panel" data-panel="chat">
+      <div id="chat-resize-handle" class="chat-resize-handle" title="Click and drag to stretch or compress chat panel" aria-hidden="true"></div>
+      <div class="panel-header">
+        <div>
+          <h2>Nexora AI</h2>
+          <p class="panel-sub" id="chat-session-label">Create, run &amp; manage tasks with AI</p>
+        </div>
+        <div class="card-actions">
+          <button id="btn-chat-history" class="mini-btn" type="button" title="Saved chat history">History</button>
+          <button id="btn-clear-chat" class="icon-btn" type="button" title="New conversation">&#x2728;</button>
+          <button id="btn-hide-chat" class="icon-btn" type="button" title="Hide AI Chat panel">&times;</button>
+        </div>
+      </div>
+
+      <div id="chat-history-drawer" class="chat-history-drawer hidden">
+        <div class="history-head">
+          <span>Saved Chats (Postgres)</span>
+          <button id="btn-new-session" class="mini-btn start" type="button">+ New Chat</button>
+        </div>
+        <div id="chat-sessions-list" class="chat-sessions-list"></div>
+      </div>
+
+      <div class="quick-prompts">
+        <button class="chip-btn" data-prompt="Create a high priority task titled 'Create Tic Tac Toe Game' with description 'Build a graphical interactive 3x3 Tic Tac Toe browser game with clickable cells, Player vs Smart AI mode, 2-Player mode, score tracking, and reset button' as todo and start it immediately" type="button">+ Tic Tac Toe</button>
+        <button class="chip-btn" data-prompt="Create a high priority task titled 'Build Scientific Calculator Web App' with description 'Build a dark-mode graphical scientific calculator browser app with clickable numeric and scientific keypad (sin, cos, tan, log, ln, sqrt, parentheses, power, factorial), DEG/RAD toggle, chained calculations, calculation history, and unit converter' as todo and start it immediately" type="button">+ Calculator</button>
+        <button class="chip-btn" data-prompt="Generate an image of a futuristic glowing cybernetic owl on a dark cosmic background" type="button">+ AI Image</button>
+        <button class="chip-btn" data-prompt="Create a task titled 'Design Cosmic Microservices SVG' with description 'Generate a clean dark-mode SVG vector architecture diagram showing API Gateway, Auth, Workers, Redis Cache, and PostgreSQL' as todo and start it immediately" type="button">+ SVG Diagram</button>
+        <button class="chip-btn" data-prompt="Show all tasks with their status and progress" type="button">List tasks</button>
+      </div>
+
+      <div id="chat-messages" class="chat-messages"></div>
+
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" placeholder="Ask Nexora AI (code, apps, images, flowcharts)..." autocomplete="off" required />
+        <button id="chat-send-btn" class="btn btn-primary" type="submit">Send</button>
+      </form>
+    </aside>
+
+    <!-- Selected 3D Node Floating Card -->
+    <section id="selected-card" class="selected-card glass-panel hidden" aria-live="polite">
+      <div class="selected-head">
+        <div class="selected-badges">
+          <span id="sel-status" class="tag"></span>
+          <span id="sel-priority" class="tag"></span>
+          <span id="sel-pct-badge" class="tag tag-pct">0%</span>
+        </div>
+        <button id="btn-close-selected" class="icon-btn" type="button" aria-label="Close details">&times;</button>
+      </div>
+      <h3 id="sel-title"></h3>
+      <p id="sel-desc"></p>
+      <div class="progress-wrap">
+        <div class="progress-track">
+          <div id="sel-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <span id="sel-progress-stage" class="progress-stage">Ready</span>
+      </div>
+      <div class="selected-meta">
+        <code id="sel-id"></code>
+      </div>
+      <div class="selected-actions">
+        <button id="sel-primary-btn" class="btn btn-primary btn-sm" type="button">Start Task</button>
+        <button id="sel-edit-btn" class="btn btn-ghost btn-sm" type="button">Edit</button>
+        <button id="sel-delete-btn" class="btn btn-danger btn-sm" type="button">Delete</button>
+      </div>
+    </section>
+
+    <!-- 3D Legend Bar (Desktop) -->
+    <div class="legend-bar glass-panel" aria-hidden="true">
+      <span><i class="swatch swatch-todo"></i>Todo Orbit</span>
+      <span><i class="swatch swatch-progress"></i>Running Orbit</span>
+      <span><i class="swatch swatch-done"></i>Completed Orbit</span>
+      <span class="legend-hint">Drag: Orbit &bull; Click Completed Task: Open Dynamic Result</span>
+    </div>
+
+    <!-- Mobile / Tablet Bottom Navigation -->
+    <nav class="mobile-nav glass-panel" aria-label="Mobile view switcher">
+      <button class="mobile-tab active" data-tab="scene" type="button">3D Scene</button>
+      <button class="mobile-tab" data-tab="tasks" type="button">Tasks</button>
+      <button class="mobile-tab" data-tab="chat" type="button">Nexora AI</button>
+      <button class="mobile-tab" data-tab="new" type="button">+ Create</button>
+    </nav>
+  </div>
+
+  <!-- Create / Edit Task Modal -->
+  <div id="task-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal glass-panel">
+      <div class="panel-header">
+        <h2 id="modal-title">Create New Task</h2>
+        <button id="btn-close-modal" class="icon-btn" type="button" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="task-form" class="modal-form">
+        <input type="hidden" id="form-task-id" />
+        <label>
+          <span>Title</span>
+          <input id="form-title" type="text" placeholder="e.g. Create a Tic Tac Toe game" required />
+        </label>
+        <label>
+          <span>Description</span>
+          <textarea id="form-description" rows="3" placeholder="Describe what should be built or answered..." required></textarea>
+        </label>
+        <div class="form-row">
+          <label>
+            <span>Status</span>
+            <select id="form-status">
+              <option value="todo">Todo</option>
+              <option value="in_progress">In Progress</option>
+              <option value="completed">Completed</option>
+            </select>
+          </label>
+          <label>
+            <span>Priority</span>
+            <select id="form-priority">
+              <option value="low">Low</option>
+              <option value="medium" selected>Medium</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-cancel-modal" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="btn-save-task" class="btn btn-primary" type="submit">Save Task</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Dynamic Completed Task Result Dialog Box -->
+  <div id="result-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="result-modal-title">
+    <div class="modal modal-result glass-panel">
+      <div class="panel-header result-header">
+        <div class="result-title-group">
+          <div class="result-badges">
+            <span id="res-status-badge" class="tag tag-completed">Completed &bull; 100%</span>
+            <span id="res-type-badge" class="tag tag-medium">Live App</span>
+          </div>
+          <h2 id="result-modal-title">Task Result</h2>
+          <p id="result-modal-summary" class="panel-sub"></p>
+        </div>
+        <div class="result-header-actions">
+          <button id="btn-open-tab" class="btn btn-ghost btn-sm hidden" type="button">Open Tab</button>
+          <button id="btn-regen-result" class="btn btn-ghost btn-sm" type="button">Regenerate</button>
+          <button id="btn-copy-result" class="btn btn-ghost btn-sm" type="button">Copy Code</button>
+          <button id="btn-download-result" class="btn btn-primary btn-sm" type="button">Download</button>
+          <button id="btn-close-result" class="icon-btn" type="button" aria-label="Close result dialog">&times;</button>
+        </div>
+      </div>
+
+      <!-- Live Progress View (shown while running or regenerating) -->
+      <div id="result-running-view" class="result-running hidden">
+        <div class="running-orb"></div>
+        <h3 id="res-run-pct">0%</h3>
+        <div id="res-run-eta" class="eta-pill">ETA --:--</div>
+        <p id="res-run-stage">Preparing autonomous execution...</p>
+        <div class="progress-track progress-track-lg">
+          <div id="res-run-fill" class="progress-fill active" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- Result Tabs & Body (shown when result is ready) -->
+      <div id="result-ready-view" class="result-ready">
+        <div class="result-tabs">
+          <button class="result-tab active" data-res-tab="preview" type="button">Live Result</button>
+          <button id="tab-files-btn" class="result-tab" data-res-tab="source" type="button">Files &amp; Code</button>
+        </div>
+        <div id="result-preview-pane" class="result-pane">
+          <div id="result-preview-loader" class="result-preview-loader hidden" role="status" aria-live="polite">
+            <div class="running-orb"></div>
+            <span>Loading live interactive result...</span>
+          </div>
+          <iframe id="result-iframe" class="result-iframe hidden" sandbox="allow-scripts allow-modals" referrerpolicy="no-referrer" title="Interactive Task Output"></iframe>
+          <div id="result-image-wrap" class="result-image-wrap hidden">
+            <img id="result-image" class="result-image" alt="Generated AI image" />
+          </div>
+          <div id="result-svg-wrap" class="result-svg-wrap hidden"></div>
+          <div id="result-markdown" class="result-markdown hidden"></div>
+        </div>
+        <div id="result-source-pane" class="result-pane hidden">
+          <div class="files-workspace">
+            <aside class="file-tree">
+              <div class="file-tree-head">Build Files (<span id="file-count-label">1</span>)</div>
+              <div id="file-tree-list" class="file-tree-list"></div>
+            </aside>
+            <div class="file-viewer">
+              <div class="file-viewer-head">
+                <span id="active-file-name">index.html</span>
+                <div class="file-viewer-actions">
+                  <button id="btn-file-svg-toggle" class="mini-btn hidden" type="button">Preview SVG</button>
+                  <span id="active-file-size" class="panel-sub">0 B</span>
+                </div>
+              </div>
+              <div id="result-file-svg" class="result-svg-wrap hidden"></div>
+              <div id="result-file-code" class="result-file-code"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MCP Tools Inspector Modal -->
+  <div id="tools-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tools-modal-title">
+    <div class="modal modal-wide glass-panel">
+      <div class="panel-header">
+        <div>
+          <h2 id="tools-modal-title">Live MCP Server Tools</h2>
+          <p class="panel-sub" id="tools-endpoint-label">http://127.0.0.1:3000/mcp</p>
+        </div>
+        <button id="btn-close-tools" class="icon-btn" type="button" aria-label="Close tools modal">&times;</button>
+      </div>
+      <div id="tools-list" class="tools-list"></div>
+    </div>
+  </div>
+
+  <!-- Cache & Cost Optimization Modal -->
+  <div id="cache-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cache-modal-title">
+    <div class="modal modal-wide glass-panel">
+      <div class="panel-header">
+        <div>
+          <h2 id="cache-modal-title">Redis Cache &amp; Cost Telemetry</h2>
+          <p class="panel-sub" id="cache-backend-label">Checking cache backend...</p>
+        </div>
+        <button id="btn-close-cache" class="icon-btn" type="button" aria-label="Close cache modal">&times;</button>
+      </div>
+      <div id="cache-metrics-grid" class="cache-metrics-grid"></div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

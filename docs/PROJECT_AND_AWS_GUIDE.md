@@ -12,7 +12,7 @@ This document explains everything inside the `mcp_server` project: required tool
 - **Database (`src/db/`, `drizzle/`)**: Uses **PostgreSQL 17** with **Drizzle ORM** and `postgres` (`postgres.js`) to persist tasks.
 - **Consumers**:
   1. **Direct MCP Client (`src/client.ts` + `src/index.ts`)**: Programmatically connects to the MCP server and calls tools.
-  2. **LangChain AI Agent (`src/langchain.ts`)**: Interactive terminal chatbot powered by Groq (`ChatGroq`, default `llama-3.3-70b-versatile`) and LangGraph (`MemorySaver`) that discovers and invokes the MCP tools via `@langchain/mcp-adapters`.
+  2. **LangChain AI Agent (`src/langchain.ts` & `src/agent.ts`)**: Interactive terminal chatbot + web chat endpoint powered by Groq (`ChatGroq`, default `openai/gpt-oss-120b`) and LangGraph (`MemorySaver`) that discovers and invokes the MCP tools via `@langchain/mcp-adapters`.
   3. **AI IDE / CLI Integration (`.mcp.json`)**: Registers the local server (`my_local_mcp`) at `http://localhost:3000/mcp` for MCP-compatible tools such as Claude Code.
 
 ---
@@ -54,7 +54,7 @@ GROQ_API_KEY="gsk_your-groq-api-key-here"
 
 2. **`GROQ_API_KEY`** *(Required only for `src/langchain.ts`)*
    - **Used by**: `@langchain/groq` (`ChatGroq` in `src/langchain.ts` checks `process.env.GROQ_API_KEY` and throws if missing).
-   - **Optional `GROQ_MODEL`**: Defaults to `"llama-3.3-70b-versatile"`, overridable via `GROQ_MODEL` in `.env`.
+   - **Optional `GROQ_MODEL`**: Defaults to `"openai/gpt-oss-120b"`, overridable via `GROQ_MODEL` in `.env`.
    - Not needed if you only run the MCP server (`src/server.ts`) and the plain MCP client (`src/index.ts` / `src/client.ts`).
 
 ### 2.3 Installed Packages (`package.json`) — What & Why
@@ -71,7 +71,7 @@ GROQ_API_KEY="gsk_your-groq-api-key-here"
 | `@langchain/core` | `^1.3.7` | Core LangChain abstractions |
 | `@langchain/langgraph` | `^1.7.3` | Provides `MemorySaver` checkpointer for multi-turn agent memory |
 | `@langchain/mcp-adapters` | `^2.0.2` | `MCPAdapter` converts remote MCP tools into LangChain-compatible tools |
-| `@langchain/groq` | `^1.3.2` | Groq model integration (`ChatGroq`, default `llama-3.3-70b-versatile`) used by `createAgent` |
+| `@langchain/groq` | `^1.3.2` | Groq model integration (`ChatGroq`, default `openai/gpt-oss-120b`) used by `createAgent` |
 
 #### Dev Dependencies
 | Package | Version | Role in Project |
@@ -172,7 +172,7 @@ How the AI agent works step-by-step:
 1. Connects to `http://127.0.0.1:3000/mcp` using `MCPAdapter` (`transport: "http"`).
 2. Calls `await adapter.listTools()` to dynamically fetch the 4 MCP tool definitions from the running server.
 3. **Why `closeObjectSchemas` exists**: Strict OpenAI-compatible function-calling validators reject tool JSON schemas unless every object schema explicitly has `additionalProperties: false` (and `properties` defined). `closeObjectSchemas` recursively walks every tool's `schema` and sets `record.properties ??= {}` and `record.additionalProperties = false`.
-4. Creates the agent using `new ChatGroq({ model: process.env.GROQ_MODEL ?? "llama-3.3-70b-versatile", temperature: 0 })` passed into `createAgent({ model, tools, systemPrompt: "you are a helpful task management assistant", checkpointer: new MemorySaver() })`.
+4. Creates the agent using `new ChatGroq({ model: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b", temperature: 0 })` passed into `createAgent({ model, tools, systemPrompt: "you are a helpful task management assistant", checkpointer: new MemorySaver() })`.
    - `MemorySaver` stores conversation history in RAM keyed by `thread_id: randomUUID()` so follow-up turns in the same session remember prior context.
 5. Starts a `readline/promises` terminal loop starting with `"can you please help me"` and continuing until the user enters `q`.
 6. Cleans up `prompt.close()` and `await adapter.close()` inside `finally`.
@@ -375,3 +375,37 @@ If you want to run everything cheaply on a single **Ubuntu EC2 (`t3.small` or `t
    }
    ```
    (Remember to add auth headers/middleware before exposing `mcp.yourdomain.com` publicly!)
+
+---
+
+## 7. Pro-Level Cost Optimization (Redis + Smart LLM Tiering + Zero-Waste AWS)
+
+### 7.1 Application-Level Cost Optimizations (`src/cache/redis.ts`, `src/executor.ts`, `src/agent.ts`)
+
+1. **Hybrid L1 + L2 Redis Cache (`ioredis`)**:
+   - **L1 In-Memory LRU** (4s hot TTL, max 300 entries) absorbs bursty reads in microseconds.
+   - **L2 Redis** (`REDIS_URL`, `redis:7-alpine` with `--maxmemory 64mb --maxmemory-policy allkeys-lru`) caches:
+     - `tasks:all` (`60s` TTL) & `tasks:id:<id>` (`120s` TTL) — immediately invalidated + `tasks:version` incremented on any mutation.
+     - **Single-flight stampede protection (`getOrSet`)**: concurrent callers share one DB/LLM call instead of duplicating work.
+     - **Zero idle DB polling**: SSE sync checks `tasks:version` in Redis/L1 instead of hitting Postgres every second.
+     - **Automatic Graceful Fallback**: if Redis is unreachable, the app switches seamlessly to L1 LRU without errors.
+2. **7-Day LLM Deliverable Cache (`llm:deliverable:<sha256>`)**:
+   - Identical task descriptions reuse the previously generated app/report from Redis with **$0 LLM cost**.
+3. **Read-Only Chat Query Cache (`llm:chat:v<version>:<sha256>`)**:
+   - Read-only queries (`"List tasks"`, `"Summary"`) are cached per `tasks:version` so repeated clicks cost **0 tokens** while auto-invalidating the moment any task changes.
+4. **Smart Model Tiering + Token Caps**:
+   - **Fast / Cheap (`GROQ_FAST_MODEL=openai/gpt-oss-20b`, `maxTokens: 1024–1600`)**: used for chat tool-routing and lightweight/text tasks.
+   - **Pro (`GROQ_MODEL=openai/gpt-oss-120b`, `maxTokens: 4096`)**: reserved only for interactive HTML apps, games, high-priority, or complex tasks.
+
+### 7.2 Minimal-Cost Cloud Deployment (Avoiding Hidden AWS Bills)
+
+To keep hosting near **$0–$10/month** instead of **$60+/month**:
+
+| Component | Expensive AWS Default | Cost-Optimized Pro Alternative | Est. Monthly Cost |
+| --- | --- | --- | --- |
+| **Compute** | ECS Fargate + ALB + NAT Gateway (~$45+/mo) | **Single `t4g.small` (ARM64 Graviton) EC2** or **AWS Lightsail (\$5–\$7/mo)** with Docker Compose + Caddy HTTPS | **$5 – $8/mo** *(or \$0 on Free Tier)* |
+| **PostgreSQL** | Amazon RDS Multi-AZ (~$30+/mo) | **Neon / Supabase Free Tier** or co-located Postgres container on Lightsail/EC2 with EBS snapshots | **$0 – $0** |
+| **Redis** | Amazon ElastiCache (~$12+/mo) | **Upstash Redis Free Tier** (TLS `rediss://...`) or co-located `redis:7-alpine` (`64MB` cap) | **$0** |
+| **HTTPS / Proxy** | AWS ALB (~$18+/mo) | **Caddy** reverse proxy (automatic Let's Encrypt TLS) on the same EC2/Lightsail node | **$0** |
+
+> **Biggest AWS Bill Trap to Avoid:** Never place an ECS Fargate task in a private subnet behind a **NAT Gateway** on a budget project — a single NAT Gateway costs ~\$32/mo + data processing fees even with zero traffic. Use **Lightsail**, a single **ARM64 (`t4g`) EC2 with Caddy**, or **AWS App Runner** with serverless external Postgres (Neon) + Upstash Redis!

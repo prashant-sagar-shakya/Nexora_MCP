@@ -1430,16 +1430,6 @@ el.btnOpenTab.addEventListener("click", () => {
 document.getElementById("btn-regen-result").addEventListener("click", () => {
   if (state.resultTaskId) void startTaskExecution(state.resultTaskId, true);
 });
-document.getElementById("btn-copy-result").addEventListener("click", async () => {
-  const task = state.tasks.find((t) => t.id === state.resultTaskId);
-  if (!task) return;
-  const files = getTaskFiles(task);
-  const active = files[state.activeFileIndex] ?? files[0];
-  const textToCopy = active?.content ?? task.resultContent;
-  if (!textToCopy) return;
-  await navigator.clipboard.writeText(textToCopy);
-  showToast(`Copied ${active?.path ?? "code"} to clipboard`);
-});
 el.btnDownloadResult.addEventListener("click", () => {
   const task = state.tasks.find((t) => t.id === state.resultTaskId);
   if (!task) return;

@@ -88,46 +88,53 @@ body {
   box-shadow: var(--shadow);
 }
 
-/* Top Bar */
+/* Top Bar (Slim Single-Row HUD) */
 .topbar {
   position: fixed;
-  top: 12px;
+  top: 10px;
   left: 12px;
   right: 12px;
   z-index: 20;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  padding: 10px 14px;
-  border-radius: var(--radius);
-  background: rgba(9, 15, 32, 0.84);
+  flex-wrap: nowrap;
+  gap: 8px 10px;
+  padding: 6px 12px;
+  border-radius: 13px;
+  background: rgba(9, 15, 32, 0.86);
   border: 1px solid var(--border);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   box-shadow: var(--shadow);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.topbar::-webkit-scrollbar {
+  display: none;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .brand-orb {
-  width: 34px;
-  height: 34px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   flex-shrink: 0;
   background: radial-gradient(circle at 30% 30%, #7dd3fc, #2563eb 55%, #4f46e5);
-  box-shadow: 0 0 20px rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.65);
 }
 
 .brand h1 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.92rem;
   font-weight: 700;
   letter-spacing: -0.01em;
   display: flex;
@@ -137,9 +144,9 @@ body {
 }
 
 .badge-3d {
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 700;
-  padding: 2px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(129, 140, 248, 0.3));
   border: 1px solid rgba(56, 189, 248, 0.45);
@@ -147,10 +154,7 @@ body {
 }
 
 .subtitle {
-  margin: 2px 0 0;
-  font-size: 0.72rem;
-  color: var(--text-muted);
-  white-space: nowrap;
+  display: none;
 }
 
 .status-cluster,
@@ -158,19 +162,20 @@ body {
 .topbar-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .pill {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 6px 11px;
+  gap: 5px;
+  padding: 4px 9px;
   border-radius: 999px;
-  font-size: 0.75rem;
+  font-size: 0.71rem;
   font-weight: 600;
   border: 1px solid var(--border);
-  background: rgba(15, 23, 42, 0.75);
+  background: rgba(15, 23, 42, 0.78);
   white-space: nowrap;
 }
 
@@ -236,12 +241,19 @@ body {
 .stat-chip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.65);
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.68);
   border: 1px solid var(--border);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
+}
+
+.topbar-actions .btn {
+  min-height: 29px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  border-radius: 8px;
 }
 
 .stat-label { color: var(--text-muted); }
@@ -359,8 +371,8 @@ body {
 /* Side Panels */
 .side-panel {
   position: fixed;
-  top: 82px;
-  bottom: 18px;
+  top: 62px;
+  bottom: 16px;
   width: clamp(305px, 24vw, 390px);
   z-index: 15;
   border-radius: var(--radius);
@@ -1069,7 +1081,7 @@ select:focus {
 /* Toasts */
 .toast-container {
   position: fixed;
-  top: 84px;
+  top: 64px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;
@@ -1110,7 +1122,7 @@ select:focus {
     top: 8px;
     left: 8px;
     right: 8px;
-    padding: 8px 10px;
+    padding: 5px 9px;
   }
 
   .subtitle,
@@ -1120,15 +1132,15 @@ select:focus {
   }
 
   .topbar-actions {
-    gap: 6px;
+    gap: 5px;
   }
-  .topbar-actions .btn { min-height: 32px; padding: 6px 10px; font-size: 0.74rem; }
+  .topbar-actions .btn { min-height: 28px; padding: 4px 8px; font-size: 0.71rem; }
 
   .side-panel {
     left: 8px;
     right: 8px;
-    top: 66px;
-    bottom: 76px;
+    top: 56px;
+    bottom: 74px;
     width: auto;
     transform: translateY(16px);
     opacity: 0;
@@ -1787,13 +1799,13 @@ select:focus {
 
 /* Nexora Logo & AI Image Result Viewer */
 .brand-logo {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   object-fit: cover;
   flex-shrink: 0;
   border: 1px solid rgba(56, 189, 248, 0.45);
-  box-shadow: 0 0 18px rgba(56, 189, 248, 0.35);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
 }
 
 .result-image-wrap,

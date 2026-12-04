@@ -1,9 +1,41 @@
 import mermaid from "mermaid";
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { createRoot, Root } from "react-dom/client";
 import ReactMarkdown, { Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const KnownTasksContext = createContext<{ loaded: boolean; ids: Set<string> }>({
+    loaded: false,
+    ids: new Set(),
+});
+
+function ChatMarkdownImage({ src, alt }: { src?: string; alt?: string }) {
+    const known = useContext(KnownTasksContext);
+    const [broken, setBroken] = useState(false);
+
+    const taskRawMatch = src?.match(/^\/api\/tasks\/([^/]+)\/raw(?:[?#].*)?$/i);
+    if (taskRawMatch) {
+        const rawId = taskRawMatch[1];
+        if (!UUID_V4_RE.test(rawId) || (known.loaded && !known.ids.has(rawId))) {
+            return (
+                <div className="md-img-missing">
+                    Image unavailable{alt ? ` (${alt})` : ""} — task was deleted or invalid.
+                </div>
+            );
+        }
+        if (!known.loaded) {
+            return <div className="md-img-missing">Checking image...</div>;
+        }
+    }
+
+    if (!src || broken) {
+        return <div className="md-img-missing">Image unavailable{alt ? `: ${alt}` : ""}</div>;
+    }
+
+    return <img src={src} alt={alt ?? "Image"} onError={() => setBroken(true)} />;
+}
 
 export interface ChatMessageItem {
     id: string;
@@ -655,6 +687,9 @@ const markdownComponents: Components = {
             </a>
         );
     },
+    img({ src, alt }) {
+        return <ChatMarkdownImage src={src} alt={alt} />;
+    },
 };
 
 export function MarkdownContent({ text }: { text: string }) {
@@ -811,14 +846,21 @@ export function mountChat(
     container: HTMLElement,
     initialMessages: ChatMessageItem[] = [],
     callbacks?: ChatThreadCallbacks,
-): { update: (messages: ChatMessageItem[]) => void } {
+): { update: (messages: ChatMessageItem[], validTaskIds?: string[] | null) => void } {
     const root: Root = createRoot(container);
-    root.render(<ChatThread messages={initialMessages} callbacks={callbacks} />);
-    return {
-        update(messages: ChatMessageItem[]) {
-            root.render(<ChatThread messages={messages} callbacks={callbacks} />);
-        },
+    const render = (messages: ChatMessageItem[], validTaskIds?: string[] | null) => {
+        const ctxVal = {
+            loaded: Array.isArray(validTaskIds),
+            ids: new Set(validTaskIds ?? []),
+        };
+        root.render(
+            <KnownTasksContext.Provider value={ctxVal}>
+                <ChatThread messages={messages} callbacks={callbacks} />
+            </KnownTasksContext.Provider>,
+        );
     };
+    render(initialMessages, null);
+    return { update: render };
 }
 
 const markdownRoots = new WeakMap<HTMLElement, Root>();

@@ -31,6 +31,7 @@ const state = {
   proModel: "openai/gpt-oss-120b",
   chatHidden: false,
   chatWidth: 360,
+  tasksLoaded: false,
   threadId: null,
   sessions: [],
   historyOpen: false,
@@ -390,10 +391,12 @@ renderer.domElement.addEventListener("pointerup", (e) => {
   }
 });
 
-const clock = new THREE.Clock();
-function animate() {
+const timer = new THREE.Timer();
+timer.connect(document);
+function animate(timestamp) {
   requestAnimationFrame(animate);
-  const t = clock.getElapsedTime();
+  timer.update(timestamp);
+  const t = timer.getElapsed();
 
   outerWire.rotation.y = t * 0.28;
   outerWire.rotation.x = t * 0.14;
@@ -450,7 +453,7 @@ function animate() {
   controls.update();
   renderer.render(scene, camera);
 }
-animate();
+requestAnimationFrame(animate);
 
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth / window.innerHeight;
@@ -624,7 +627,9 @@ async function loadTasks() {
   try {
     const data = await apiJson("/api/tasks");
     state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    state.tasksLoaded = true;
     renderAll();
+    renderChat();
   } catch (err) {
     el.taskList.innerHTML = `<div class="empty-state">Unable to reach MCP server.<br/>${escapeHtml(err.message)}</div>`;
     showToast(err.message, true);
@@ -1170,7 +1175,8 @@ function formatChatTime(dateValue) {
 }
 
 function renderChat() {
-  chatUi.update([...state.chatMessages]);
+  const validIds = state.tasksLoaded ? state.tasks.map((t) => t.id) : null;
+  chatUi.update([...state.chatMessages], validIds);
 }
 
 function renderChatSessions() {
@@ -1736,6 +1742,6 @@ if (el.chatResizeHandle) {
 
 window.addEventListener("resize", () => applyChatPanelLayout());
 
-// Boot
+// Boot (load tasks first so chat image renderer skips deleted/invalid task URLs without 400/404 noise)
 connectSse();
-void Promise.all([loadStatus(), loadTasks(), loadChatSessions(true)]);
+void Promise.all([loadStatus(), loadTasks()]).then(() => loadChatSessions(true));

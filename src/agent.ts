@@ -131,7 +131,7 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
             return [new HumanMessage(trimmed)];
         };
 
-        const hasRealToolExecution = (rawMessages: unknown): boolean => {
+        const getExecutedToolNames = (rawMessages: unknown): string[] => {
             const list = Array.isArray(rawMessages) ? rawMessages : [];
             let lastHumanIdx = -1;
             for (let i = list.length - 1; i >= 0; i--) {
@@ -143,11 +143,14 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
                 }
             }
             const turnSlice = lastHumanIdx >= 0 ? list.slice(lastHumanIdx + 1) : list;
-            return turnSlice.some((m) => {
-                if (ToolMessage.isInstance(m)) return true;
-                const rec = m as { _getType?: () => string; tool_call_id?: unknown };
-                return rec?._getType?.() === "tool" || typeof rec?.tool_call_id === "string";
-            });
+            const names: string[] = [];
+            for (const m of turnSlice) {
+                const rec = m as { _getType?: () => string; tool_call_id?: unknown; name?: string };
+                if (ToolMessage.isInstance(m) || rec?._getType?.() === "tool" || typeof rec?.tool_call_id === "string") {
+                    names.push(rec?.name ?? "tool");
+                }
+            }
+            return names;
         };
 
         const parseToolText = (raw: unknown): Record<string, unknown> | null => {
@@ -239,9 +242,14 @@ export async function createTaskAgent(): Promise<TaskAgentHandle> {
                 modelUsed: string,
                 provider: "groq" | "gemini" | "ollama",
             ): Promise<{ reply: string; modelUsed: string; provider: "groq" | "gemini" | "ollama" }> => {
-                if (hasRealToolExecution(rawMessages)) {
+                const executedTools = getExecutedToolNames(rawMessages);
+                const citedRawImg = /\/api\/tasks\/[^/\s)]+\/raw/i.test(candidateReply);
+                const hallucinatedImage = citedRawImg && !executedTools.includes("generate-image");
+
+                if (executedTools.length > 0 && !hallucinatedImage) {
                     return { reply: candidateReply, modelUsed, provider };
                 }
+
                 const directReply = await executeBuildViaDirectMcp(trimmed);
                 if (directReply) {
                     return { reply: directReply, modelUsed, provider };
